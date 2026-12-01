@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="sepia">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f5eedc">
+<meta name="mobile-web-app-capable" content="yes">
+<title>折页阅读</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<div id="library">
+  <header class="lib-head">
+    <h1>书架 <small id="count"></small></h1>
+    <div class="lib-tools">
+      <input id="search" type="search" placeholder="搜索书名或作者" autocomplete="off">
+      <select id="sort" aria-label="排序">
+        <option value="recent">最近阅读</option>
+        <option value="added">最近导入</option>
+        <option value="title">书名</option>
+        <option value="author">作者</option>
+      </select>
+      <button id="manage" class="btn">管理</button>
+      <button id="import-dir" class="btn" hidden>导入文件夹</button>
+      <button id="import" class="btn primary">导入</button>
+    </div>
+  </header>
+  <main id="grid"></main>
+  <div id="nomatch" class="hint" hidden>没有匹配的书</div>
+  <div id="empty" class="empty" hidden>
+    <div class="empty-mark">折</div>
+    <h2>书架还是空的</h2>
+    <p>选择手机里的 EPUB 文件，可以一次多选。<br>书会保存在本机，离线也能读。</p>
+    <div class="row">
+      <button id="empty-import" class="btn primary big">导入 EPUB</button>
+      <button id="empty-dir" class="btn big" hidden>导入整个文件夹</button>
+    </div>
+  </div>
+  <div id="selbar" hidden>
+    <span id="sel-count"></span>
+    <button id="sel-all" class="btn">全选</button>
+    <button id="sel-del" class="btn danger">删除</button>
+  </div>
+</div>
+
+<div id="reader" hidden>
+  <div class="stage">
+    <iframe id="frame" title="正文" sandbox="allow-same-origin"
+      srcdoc="<!doctype html><html><head><meta charset='utf-8'><style id='__reader'></style></head><body></body></html>"></iframe>
+    <div class="gutter"></div>
+    <div id="loading" hidden><span></span></div>
+  </div>
+  <footer class="status"><span id="st-chap"></span><span id="st-page"></span></footer>
+  <button id="back-pos" hidden>↩ 返回原位置</button>
+
+  <div class="bar top">
+    <button id="btn-back" class="icon" aria-label="返回书架">‹ 书架</button>
+    <div id="r-title"></div>
+    <button id="btn-toc" class="icon">目录</button>
+    <button id="btn-set" class="icon">Aa</button>
+  </div>
+  <div class="bar bottom">
+    <button id="ch-prev" class="icon">上一章</button>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="阅读进度">
+    <span id="seek-label">0%</span>
+    <button id="ch-next" class="icon">下一章</button>
+  </div>
+
+  <div id="scrim" hidden></div>
+  <aside id="toc">
+    <div class="toc-head"><b id="toc-book"></b><span id="toc-author"></span></div>
+    <div id="toc-list"></div>
+  </aside>
+  <section id="settings">
+    <div class="set-row"><label>字号</label>
+      <div class="stepper"><button id="fs-dec">A−</button><span id="fs-val"></span><button id="fs-inc">A+</button></div></div>
+    <div class="set-row"><label>行距</label>
+      <div class="stepper"><button id="lh-dec">−</button><span id="lh-val"></span><button id="lh-inc">+</button></div></div>
+    <div class="set-row"><label>背景</label><div id="themes" class="seg themes"></div></div>
+    <div class="set-row"><label>字体</label><div id="fonts" class="seg">
+      <button data-v="book">书籍默认</button><button data-v="serif">宋体</button><button data-v="sans">黑体</button></div></div>
+    <div class="set-row"><label>页边距</label><div id="margins" class="seg">
+      <button data-v="16">窄</button><button data-v="28">中</button><button data-v="44">宽</button></div></div>
+    <div class="set-row"><label>版式</label><div id="spreads" class="seg">
+      <button data-v="auto">自动</button><button data-v="single">单页</button><button data-v="double">双页</button></div></div>
+    <div class="set-row"><label for="anim">翻页动画</label><input id="anim" type="checkbox" class="switch"></div>
+    <p class="set-note">“自动”：折叠时单页，展开后左右双页，折痕正好落在两页之间。</p>
+  </section>
+</div>
+
+<div id="toast" role="status"></div>
+<input id="file" type="file" multiple accept=".epub,application/epub+zip" hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
