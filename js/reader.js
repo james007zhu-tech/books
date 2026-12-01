@@ -1,6 +1,7 @@
 // 阅读器：把章节放进无脚本沙箱 iframe，用 CSS 多栏分页；展开屏自动双页
 import { Epub, resolvePath } from './epub.js';
 import { getFile, putBook, saveSettings } from './store.js';
+import { Listener, voiceSupported, findQuote } from './voice.js';
 
 const $ = id => document.getElementById(id);
 
@@ -56,6 +57,7 @@ export class Reader {
   }
 
   close() {
+    this.#voiceAbort();
     this.#flush();
     this.token++;
     this.epub?.destroy();
@@ -180,7 +182,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   #pageOf(target) {
     if (!target) return 0;
     const r = target.getBoundingClientRect?.() || target;
-    const x = r.left + this.page * this.dim.W;
+    const x = r.left - this.doc.body.getBoundingClientRect().left; // 翻页动画进行中也准确
     return Math.max(0, Math.min(this.pages - 1, Math.floor((x + 1) / this.dim.W)));
   }
 
@@ -304,7 +306,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     w.CSS.highlights.clear();
     const groups = {};
     for (const n of this.notes) {
-      if (n.spine !== this.index) continue;
+      if (n.spine !== this.index || n.kind === 'page') continue;
       const r = this.#rangeAt(n.start, n.end);
       (groups['hl-' + (HL[n.color] ? n.color : 'yellow')] ||= []).push(r);
       if (n.note) (groups['hl-note'] ||= []).push(r);
@@ -316,7 +318,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     const c = this.doc.caretRangeFromPoint?.(x, y);
     if (!c || !this.doc.body.contains(c.startContainer)) return null;
     const off = this.#offsetOf(c.startContainer, c.startOffset);
-    return this.notes.find(n => n.spine === this.index && n.start <= off && off <= n.end &&
+    return this.notes.find(n => n.spine === this.index && n.kind !== 'page' && n.start <= off && off <= n.end &&
       [...this.#rangeAt(n.start, n.end).getClientRects()].some(r => x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3)) || null;
   }
 
@@ -357,11 +359,19 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   #create(color) {
     const r = this.pop?.range;
     if (!r) return null;
+    const s = this.#selInfo(r);
+    return s && this.#add(s.start, s.end, s.text, color);
+  }
+
+  #selInfo(r) {
     const start = this.#offsetOf(r.startContainer, r.startOffset);
     const end = this.#offsetOf(r.endContainer, r.endOffset);
     const text = r.toString().replace(/\s+/g, ' ').trim();
-    if (end <= start || !text) return null;
-    const n = { id: crypto.randomUUID(), spine: this.index, start, end, text: text.slice(0, 4000), color, note: '', at: Date.now() };
+    return end > start && text ? { start, end, text } : null;
+  }
+
+  #add(start, end, text, color = 'yellow', extra = {}) {
+    const n = { id: crypto.randomUUID(), spine: this.index, start, end, text: text.replace(/\s+/g, ' ').trim().slice(0, 4000), color, note: '', at: Date.now(), ...extra };
     this.notes.push(n);
     return n;
   }
@@ -377,9 +387,16 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
       if (n) this.#remove(n);
     } else {
       if (n && color) n.color = color;
+      if (!n && act === 'voice') {
+        const sel = this.#selInfo(pop.range);
+        this.doc.getSelection().removeAllRanges();
+        this.#hidePop();
+        return this.startVoice({ sel });
+      }
       if (!n) n = this.#create(color || 'yellow');
       if (!n) { this.#hidePop(); return; }
       this.#saveNotes();
+      if (act === 'voice') this.startVoice({ note: n });
       if (act === 'note') {
         this.editing = n;
         $('note-quote').textContent = n.text;
@@ -401,6 +418,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   #saveNotes() {
     this.#paint();
     this.#renderNotes();
+    this.#badge();
     clearTimeout(this.saveTimer);
     this.dirty = false;
     putBook(this.record).catch(() => this.toast('笔记保存失败'));
@@ -427,14 +445,17 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
       el.dataset.id = n.id;
       el.style.setProperty('--c', HL_SOLID[n.color] || HL_SOLID.yellow);
       const q = document.createElement('q');
-      q.textContent = n.text;
+      q.textContent = n.kind === 'page' ? '本页笔记 · ' + n.text + '…' : n.text;
+      if (n.kind === 'page') q.className = 'ctx';
       el.append(q);
       if (n.note) { const p = document.createElement('p'); p.textContent = n.note; el.append(p); }
       const meta = document.createElement('small');
       meta.textContent = `${this.#chapterName(n.spine)} · ${new Date(n.at).toLocaleDateString('zh-CN')}`;
       const x = document.createElement('button');
       x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', '删除');
-      el.append(meta, x);
+      const ed = document.createElement('button');
+      ed.className = 'e'; ed.textContent = '✎'; ed.setAttribute('aria-label', '编辑笔记');
+      el.append(meta, x, ed);
       return el;
     }));
   }
@@ -444,6 +465,126 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     $('tab-notes').classList.toggle('on', name === 'notes');
     $('toc-list').hidden = name !== 'toc';
     $('notes-pane').hidden = name !== 'notes';
+  }
+
+  #edit(n) {
+    this.editing = n;
+    $('note-quote').textContent = n.kind === 'page' ? '本页笔记' : n.text;
+    $('note-text').value = n.note || '';
+    this.#panel('note');
+    setTimeout(() => $('note-text').focus(), 260);
+  }
+
+  // ---------- 语音笔记 ----------
+  // 某个字在第几页（跳过没有排版的空白）
+  #pageAt(offset) {
+    for (let k = 0; k < 40 && offset + k < this.tx.len; k++) {
+      const r = this.#rangeAt(offset + k, offset + k + 1).getClientRects()[0];
+      if (r && (r.width || r.height)) return this.#pageOf(r);
+    }
+    return this.pages;
+  }
+
+  // 当前页（双页时是一整面）覆盖的文字范围
+  #pageSpan() {
+    const first = page => {
+      let lo = 0, hi = this.tx.len;
+      while (lo < hi) { const mid = (lo + hi) >> 1; this.#pageAt(mid) >= page ? hi = mid : lo = mid + 1; }
+      return lo;
+    };
+    return [first(this.page), first(this.page + 1)];
+  }
+
+  #pageNotes() {
+    return this.notes.filter(n => n.kind === 'page' && n.spine === this.index && this.#pageAt(n.start) === this.page);
+  }
+
+  #badge() {
+    const n = this.tx ? this.#pageNotes().length : 0;
+    $('page-notes').hidden = !n;
+    $('page-notes').textContent = `✎ 本页笔记 ${n}`;
+  }
+
+  // ctx：{ note } 追加到已有划线，{ sel } 挂到选中的文字；都没有就自动判断
+  startVoice(ctx) {
+    if (!this.epub || !this.tx) return;
+    if (!ctx) {
+      const sel = this.doc.getSelection();
+      const info = sel.rangeCount && !sel.isCollapsed ? this.#selInfo(sel.getRangeAt(0)) : null;
+      ctx = this.pop?.note ? { note: this.pop.note } : info ? { sel: info } : {};
+      sel.removeAllRanges();
+      this.#hidePop();
+    }
+    this.#voiceAbort();
+    const [a, b] = this.#pageSpan();
+    this.tx.text ??= this.tx.nodes.map(n => n.data).join('');
+    this.voice = { ctx, a, page: this.tx.text.slice(a, b), index: this.index };
+    $('reader').classList.remove('chrome');
+    $('voice-text').textContent = '';
+    $('voice-live').hidden = false;
+    $('voice-review').hidden = true;
+    this.#panel('voice');
+    if (!voiceSupported()) {
+      this.toast('此浏览器不支持语音识别，可以用键盘上的麦克风口述');
+      return this.#voiceReview('');
+    }
+    this.listener = new Listener(this.s.voiceLang, t => { $('voice-text').textContent = t; }, (text, error) => {
+      this.listener = null;
+      if (error) this.toast(error);
+      if (!text && (error || !this.voice)) return this.#panel(null);
+      if (!text) { this.toast('没有听到内容'); return this.#panel(null); }
+      this.#voiceReview(text);
+    });
+    this.listener.start();
+  }
+
+  #voiceAbort() {
+    this.listener?.cancel();
+    this.listener = null;
+  }
+
+  #voiceReview(text) {
+    const v = this.voice, targets = [];
+    if (v.ctx.note) targets.push({ key: 'note', label: '这条划线', quote: v.ctx.note.text, text });
+    if (v.ctx.sel) targets.push({ key: 'sel', label: '选中的文字', quote: v.ctx.sel.text, text });
+    const m = !targets.length && text && findQuote(text, v.page);
+    if (m) targets.push({ key: 'match', label: '念到的句子', quote: m.quote, text: m.rest, start: v.a + m.start, end: v.a + m.end });
+    targets.push({ key: 'page', label: '这一页', quote: '', text });
+    v.targets = targets;
+    $('voice-targets').replaceChildren(...targets.map(t => {
+      const b = document.createElement('button');
+      b.dataset.v = t.key; b.textContent = t.label;
+      return b;
+    }));
+    $('voice-live').hidden = true;
+    $('voice-review').hidden = false;
+    this.#voicePick(targets[0].key);
+    if (!text) setTimeout(() => $('voice-note').focus(), 260);
+  }
+
+  #voicePick(key) {
+    const t = this.voice.target = this.voice.targets.find(x => x.key === key);
+    for (const b of $('voice-targets').children) b.classList.toggle('on', b.dataset.v === key);
+    $('voice-quote').textContent = t.quote;
+    $('voice-note').value = t.text;
+  }
+
+  #voiceSave() {
+    const v = this.voice, t = v.target, text = $('voice-note').value.trim();
+    if (v.index !== this.index) return this.#panel(null);
+    if (t.key === 'note') {
+      if (!text) return this.toast('还没有笔记内容');
+      v.ctx.note.note = v.ctx.note.note ? v.ctx.note.note + '\n' + text : text;
+    } else if (t.key === 'page') {
+      if (!text) return this.toast('还没有笔记内容');
+      this.#add(v.a, v.a, v.page.slice(0, 80).replace(/\s+/g, ' ').trim().slice(0, 28), 'yellow', { kind: 'page', note: text });
+    } else {
+      const src = t.key === 'sel' ? v.ctx.sel : t;
+      this.#add(src.start, src.end, t.key === 'sel' ? src.text : t.quote, 'yellow', { note: text });
+    }
+    this.#saveNotes();
+    this.#panel(null);
+    this.toast(t.key === 'page' ? '已记为本页笔记' : `已记在：${t.quote.slice(0, 16)}${t.quote.length > 16 ? '…' : ''}`);
   }
 
   gotoNote(n) {
@@ -460,8 +601,11 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     for (const n of this.#sorted()) {
       const name = this.#chapterName(n.spine);
       if (name !== chapter) { out.push(`## ${name}`, ''); chapter = name; }
-      out.push('> ' + n.text, '');
-      if (n.note) out.push(n.note, '');
+      if (n.kind === 'page') out.push(n.note, '', `（本页笔记，页首：${n.text}…）`, '');
+      else {
+        out.push('> ' + n.text, '');
+        if (n.note) out.push(n.note, '');
+      }
     }
     return out.join('\n');
   }
@@ -493,6 +637,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     $('seek-label').textContent = (pct * 100).toFixed(1) + '%';
     $('toc-list').querySelectorAll('.cur').forEach(e => e.classList.remove('cur'));
     if (cur) $('toc-list').children[this.epub.toc.indexOf(cur)]?.classList.add('cur');
+    this.#badge();
     this.record.progress = { spine: this.index, frac: this.page / this.pages, percent: pct };
     this.record.lastReadAt = Date.now();
     this.dirty = true;
@@ -525,6 +670,8 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     $('toc').classList.toggle('open', name === 'toc');
     $('settings').classList.toggle('open', name === 'settings');
     $('note-sheet').classList.toggle('open', name === 'note');
+    $('voice-sheet').classList.toggle('open', name === 'voice');
+    if (name !== 'voice') { this.#voiceAbort(); $('voice-note').blur(); }
     if (name !== 'note') $('note-text').blur();
     $('scrim').hidden = !name;
     if (name === 'toc') $('toc-list').querySelector('.cur')?.scrollIntoView({ block: 'center' });
@@ -550,6 +697,9 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
       for (const b of $(group).children) b.classList.toggle('on', b.dataset.v === String(this.s[key]));
     }
     $('anim').checked = this.s.anim;
+    $('mic-on').checked = this.s.mic;
+    $('mic').hidden = !this.s.mic;
+    for (const b of $('voice-langs').children) b.classList.toggle('on', b.dataset.v === this.s.voiceLang);
     document.documentElement.dataset.theme = this.s.theme;
     document.querySelector('meta[name=theme-color]').content = (THEMES[this.s.theme] || THEMES.sepia).bg;
   }
@@ -578,6 +728,24 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     step('fs-dec', 'fontSize', -1, 12, 40); step('fs-inc', 'fontSize', 1, 12, 40);
     step('lh-dec', 'lineHeight', -0.05, 1.2, 2.6); step('lh-inc', 'lineHeight', 0.05, 1.2, 2.6);
     $('anim').addEventListener('change', e => this.#set('anim', e.target.checked));
+    $('mic-on').addEventListener('change', e => this.#set('mic', e.target.checked));
+    pick('voice-langs', 'voiceLang');
+    $('mic').addEventListener('click', () => this.startVoice());
+    $('voice-cancel').addEventListener('click', () => this.#panel(null));
+    $('voice-cancel2').addEventListener('click', () => this.#panel(null));
+    $('voice-done').addEventListener('click', () => this.listener?.stop());
+    $('voice-redo').addEventListener('click', () => this.startVoice(this.voice.ctx));
+    $('voice-save').addEventListener('click', () => this.#voiceSave());
+    $('voice-targets').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b) this.#voicePick(b.dataset.v);
+    });
+    $('page-notes').addEventListener('click', () => {
+      const first = this.#pageNotes()[0];
+      this.#tab('notes'); this.#panel('toc');
+      const el = first && $('notes-list').querySelector(`[data-id="${first.id}"]`);
+      if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); }
+    });
 
     $('btn-toc').addEventListener('click', () => { this.#tab('toc'); this.#panel('toc'); });
     $('btn-notes').addEventListener('click', () => { this.#tab('notes'); this.#panel('toc'); });
@@ -588,6 +756,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
       const n = item && this.notes.find(x => x.id === item.dataset.id);
       if (!n) return;
       if (e.target.closest('.x')) { if (confirm('删除这条笔记？')) this.#remove(n); }
+      else if (e.target.closest('.e')) this.#edit(n);
       else { this.setChrome(false); this.gotoNote(n); }
     });
     $('notes-export').addEventListener('click', () => this.#export(false));
@@ -598,7 +767,11 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     });
     $('note-cancel').addEventListener('click', () => this.#panel(null));
     $('note-save').addEventListener('click', () => {
-      if (this.editing) { this.editing.note = $('note-text').value.trim(); this.#saveNotes(); }
+      const n = this.editing;
+      if (n) {
+        n.note = $('note-text').value.trim();
+        if (n.kind === 'page' && !n.note) this.#remove(n); else this.#saveNotes();
+      }
       this.#panel(null);
     });
     $('btn-set').addEventListener('click', () => this.#panel('settings'));

@@ -53,6 +53,8 @@
       srcdoc="<!doctype html><html><head><meta charset='utf-8'><style id='__reader'></style></head><body></body></html>"></iframe>
     <div class="gutter"></div>
     <div id="loading" hidden><span></span></div>
+    <button id="page-notes" hidden></button>
+    <button id="mic" aria-label="语音笔记"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
   </div>
   <footer class="status"><span id="st-chap"></span><span id="st-page"></span></footer>
   <button id="back-pos" hidden>↩ 返回原位置</button>
@@ -98,6 +100,9 @@
     <div class="set-row"><label>版式</label><div id="spreads" class="seg">
       <button data-v="auto">自动</button><button data-v="single">单页</button><button data-v="double">双页</button></div></div>
     <div class="set-row"><label for="anim">翻页动画</label><input id="anim" type="checkbox" class="switch"></div>
+    <div class="set-row"><label for="mic-on">语音按钮</label><input id="mic-on" type="checkbox" class="switch"></div>
+    <div class="set-row"><label>语音语言</label><div id="voice-langs" class="seg">
+      <button data-v="zh-CN">普通话</button><button data-v="yue-Hant-HK">粤语</button><button data-v="en-US">English</button></div></div>
     <p class="set-note">“自动”：折叠时单页，展开后左右双页，折痕正好落在两页之间。</p>
   </section>
   <div id="sel-pop" hidden>
@@ -105,8 +110,21 @@
       <button data-c="yellow" aria-label="黄色划线"></button><button data-c="green" aria-label="绿色划线"></button>
       <button data-c="blue" aria-label="蓝色划线"></button><button data-c="pink" aria-label="粉色划线"></button>
     </span>
-    <button data-act="note">笔记</button><button data-act="copy">复制</button><button data-act="del">删除</button>
+    <button data-act="note">笔记</button><button data-act="voice">语音</button><button data-act="copy">复制</button><button data-act="del">删除</button>
   </div>
+  <section id="voice-sheet">
+    <div id="voice-live">
+      <div class="voice-head"><i class="pulse"></i><span>正在听…可以先念一句原文，再说想法</span></div>
+      <p id="voice-text"></p>
+      <div class="row end"><button id="voice-cancel" class="btn">取消</button><button id="voice-done" class="btn primary">说完了</button></div>
+    </div>
+    <div id="voice-review" hidden>
+      <div class="voice-head"><span>记在</span><div id="voice-targets" class="seg"></div></div>
+      <blockquote id="voice-quote"></blockquote>
+      <textarea id="voice-note" rows="4" placeholder="笔记内容（可修改）"></textarea>
+      <div class="row end"><button id="voice-redo" class="btn">重录</button><button id="voice-cancel2" class="btn">取消</button><button id="voice-save" class="btn primary">保存</button></div>
+    </div>
+  </section>
   <section id="note-sheet">
     <blockquote id="note-quote"></blockquote>
     <textarea id="note-text" rows="4" placeholder="写下你的想法…"></textarea>

@@ -46,7 +46,7 @@ export async function deleteBooks(ids) {
   return done(tx);
 }
 
-const DEFAULTS = { fontSize: 19, lineHeight: 1.75, margin: 28, theme: 'sepia', font: 'book', spread: 'auto', anim: true, sort: 'recent' };
+const DEFAULTS = { fontSize: 19, lineHeight: 1.75, margin: 28, theme: 'sepia', font: 'book', spread: 'auto', anim: true, sort: 'recent', mic: true, voiceLang: 'zh-CN' };
 export function loadSettings() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('zheye-settings') || '{}') }; }
   catch { return { ...DEFAULTS }; }

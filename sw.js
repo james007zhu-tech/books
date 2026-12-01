@@ -1,6 +1,6 @@
 // 离线缓存：先用缓存，后台更新
-const CACHE = 'zheye-v2';
-const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/reader.js', 'js/epub.js', 'js/zip.js', 'js/store.js',
+const CACHE = 'zheye-v3';
+const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/reader.js', 'js/epub.js', 'js/zip.js', 'js/store.js', 'js/voice.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
