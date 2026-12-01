@@ -80,7 +80,7 @@ function render() {
     title.className = 'title'; title.textContent = b.title;
     const sub = document.createElement('div');
     sub.className = 'sub';
-    sub.textContent = [b.author, pct ? (pct >= 0.995 ? '已读完' : Math.round(pct * 100) + '%') : ''].filter(Boolean).join(' · ');
+    sub.textContent = [b.author, pct ? (pct >= 0.995 ? '已读完' : Math.round(pct * 100) + '%') : '', b.notes?.length ? b.notes.length + ' 条笔记' : ''].filter(Boolean).join(' · ');
     card.append(cover, title, sub);
     return card;
   }));

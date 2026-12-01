@@ -11,6 +11,8 @@ export const THEMES = {
   dark: { name: '夜', bg: '#1d1e21', fg: '#b4b7bd', link: '#7fb2ea', force: true },
   black: { name: '黑', bg: '#000000', fg: '#8e8e93', link: '#6c9bd1', force: true },
 };
+const HL = { yellow: '#ffd60a66', green: '#34c75955', blue: '#40a9f055', pink: '#ff5c8a55' };
+const HL_SOLID = { yellow: '#ffd60a', green: '#34c759', blue: '#40a9f0', pink: '#ff5c8a' };
 const FONTS = {
   book: '',
   serif: '"Noto Serif CJK SC","Source Han Serif SC","Songti SC","SimSun",serif',
@@ -45,6 +47,8 @@ export class Reader {
     this.epub = await Epub.open(blob);
     $('r-title').textContent = record.title;
     this.#renderToc();
+    this.#renderNotes();
+    this.#tab('toc');
     this.#syncSettingsUI();
     const p = record.progress || { spine: 0, frac: 0 };
     await this.load(Math.min(p.spine, this.epub.spine.length - 1), { frac: p.frac });
@@ -71,7 +75,7 @@ export class Reader {
     this.#bindContent(this.doc);
     new ResizeObserver(() => {
       clearTimeout(this.rzTimer);
-      this.rzTimer = setTimeout(() => this.relayout(), 80);
+      this.rzTimer = setTimeout(() => this.relayout(false), 80);
     }).observe(this.frame);
   }
 
@@ -100,6 +104,9 @@ export class Reader {
     d.body.replaceChildren(...[...ch.body.childNodes].map(n => d.importNode(n, true)));
     this.index = index;
     this.page = 0;
+    this.#hidePop();
+    this.#indexText();
+    this.#paint();
     this.#applyCss();
     this.#move(false);
 
@@ -113,6 +120,7 @@ export class Reader {
     this.pages = this.#measure();
     if (where.end) this.page = this.pages - 1;
     else if (where.frag) this.page = this.#pageOf(d.getElementById(where.frag) || d.getElementsByName(where.frag)[0]);
+    else if (where.offset != null) this.page = this.#pageOf(this.#rangeAt(where.offset, where.offset + 1).getClientRects()[0]);
     else if (where.frac) this.page = Math.min(this.pages - 1, Math.round(where.frac * this.pages));
     this.#move(false);
     this.frame.style.opacity = 1;
@@ -152,6 +160,8 @@ table{max-width:100%!important}
 h1,h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid}
 a{color:${t.link};text-decoration:none}
 ::selection{background:${t.link}55}
+${Object.entries(HL).map(([k, c]) => `::highlight(hl-${k}){background-color:${c}}`).join('\n')}
+::highlight(hl-note){text-decoration:underline;text-decoration-color:${t.link};text-decoration-thickness:2px;text-underline-offset:4px}
 ${t.force ? `body,body *{color:${t.fg}!important;background-color:transparent!important;border-color:${t.fg}55!important}
 a,a *{color:${t.link}!important}` : ''}
 ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!important}` : ''}`;
@@ -190,12 +200,15 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     return null;
   }
 
-  relayout() {
-    if (!this.epub || !this.doc?.body) return;
+  relayout(force = true) {
+    if (!this.epub || !this.doc?.body || !this.dim) return;
     const d = this.#dims();
     if (!d.W || !d.H) return;
+    if (!force && d.W === this.dim.W && d.H === this.dim.H && d.cols === this.dim.cols) return;
+    this.#move(false); // 先结束翻页动画，再取定位点
     const anchor = this.#anchor();
     const frac = this.page / this.pages;
+    this.#hidePop();
     this.#applyCss();
     this.page = 0;
     this.#move(false);
@@ -208,6 +221,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
 
   // ---------- 翻页与跳转 ----------
   next() {
+    this.#hidePop();
     this.pages = this.#measure();
     if (this.page < this.pages - 1) { this.page++; this.#move(true); this.#status(); }
     else if (this.index < this.epub.spine.length - 1) this.load(this.index + 1);
@@ -215,6 +229,7 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   }
 
   prev() {
+    this.#hidePop();
     if (this.page > 0) { this.page--; this.#move(true); this.#status(); }
     else if (this.index > 0) this.load(this.index - 1, { end: true });
     else this.toast('已经是第一页');
@@ -246,6 +261,226 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   percent() {
     const s = this.epub.spine[this.index];
     return (s.start + s.size * (this.page + 1) / this.pages) / this.epub.totalSize;
+  }
+
+  // ---------- 划线与笔记 ----------
+  // 位置用“章节内第几个字”记录，换字号、折叠展开都不会错位
+  get notes() { return this.record.notes ||= []; }
+
+  #indexText() {
+    const d = this.doc, nodes = [], starts = [];
+    const w = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT);
+    let n, len = 0;
+    while ((n = w.nextNode())) { nodes.push(n); starts.push(len); len += n.length; }
+    this.tx = { nodes, starts, len };
+  }
+
+  #offsetOf(node, offset) {
+    const r = this.doc.createRange();
+    r.setStart(this.doc.body, 0);
+    r.setEnd(node, offset);
+    return r.toString().length;
+  }
+
+  #rangeAt(start, end) {
+    const { nodes, starts, len } = this.tx;
+    const r = this.doc.createRange();
+    if (!nodes.length) return r;
+    const locate = (pos, isEnd) => {
+      pos = Math.max(0, Math.min(len, pos));
+      let lo = 0, hi = nodes.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; starts[mid] <= pos ? lo = mid : hi = mid - 1; }
+      if (isEnd && lo > 0 && starts[lo] === pos) lo--;
+      return [nodes[lo], Math.min(nodes[lo].length, pos - starts[lo])];
+    };
+    r.setStart(...locate(start, false));
+    r.setEnd(...locate(Math.max(start, end), true));
+    return r;
+  }
+
+  #paint() {
+    const w = this.frame.contentWindow;
+    if (!w?.CSS?.highlights || !w.Highlight || !this.tx) return;
+    w.CSS.highlights.clear();
+    const groups = {};
+    for (const n of this.notes) {
+      if (n.spine !== this.index) continue;
+      const r = this.#rangeAt(n.start, n.end);
+      (groups['hl-' + (HL[n.color] ? n.color : 'yellow')] ||= []).push(r);
+      if (n.note) (groups['hl-note'] ||= []).push(r);
+    }
+    for (const [k, ranges] of Object.entries(groups)) w.CSS.highlights.set(k, new w.Highlight(...ranges));
+  }
+
+  #noteAt(x, y) {
+    const c = this.doc.caretRangeFromPoint?.(x, y);
+    if (!c || !this.doc.body.contains(c.startContainer)) return null;
+    const off = this.#offsetOf(c.startContainer, c.startOffset);
+    return this.notes.find(n => n.spine === this.index && n.start <= off && off <= n.end &&
+      [...this.#rangeAt(n.start, n.end).getClientRects()].some(r => x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3)) || null;
+  }
+
+  #onSelect() {
+    const sel = this.doc.getSelection();
+    if (!sel.rangeCount || sel.isCollapsed || !sel.toString().trim()) {
+      if (this.pop?.range) this.#hidePop();
+      return;
+    }
+    const range = sel.getRangeAt(0).cloneRange();
+    this.pop = { range };
+    this.#showPop(range.getBoundingClientRect());
+  }
+
+  #showPop(rect) {
+    const pop = $('sel-pop');
+    const note = this.pop.note;
+    pop.querySelector('[data-act=del]').hidden = !note;
+    pop.querySelector('[data-act=note]').textContent = note?.note ? '改笔记' : '笔记';
+    for (const b of pop.querySelectorAll('[data-c]')) b.classList.toggle('on', note?.color === b.dataset.c);
+    pop.hidden = false;
+    const host = $('reader').getBoundingClientRect(), f = this.frame.getBoundingClientRect();
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(0, rect.left), right = Math.min(f.width, rect.right);
+    let x = f.left - host.left + (left + right) / 2 - w / 2;
+    x = Math.max(8, Math.min(host.width - w - 8, x));
+    let y = f.top - host.top + rect.bottom + 14;
+    if (y + h > f.top - host.top + f.height - 8) y = f.top - host.top + rect.top - h - 14;
+    pop.style.left = x + 'px';
+    pop.style.top = Math.max(8, y) + 'px';
+  }
+
+  #hidePop() {
+    $('sel-pop').hidden = true;
+    this.pop = null;
+  }
+
+  #create(color) {
+    const r = this.pop?.range;
+    if (!r) return null;
+    const start = this.#offsetOf(r.startContainer, r.startOffset);
+    const end = this.#offsetOf(r.endContainer, r.endOffset);
+    const text = r.toString().replace(/\s+/g, ' ').trim();
+    if (end <= start || !text) return null;
+    const n = { id: crypto.randomUUID(), spine: this.index, start, end, text: text.slice(0, 4000), color, note: '', at: Date.now() };
+    this.notes.push(n);
+    return n;
+  }
+
+  #popAction(color, act) {
+    const pop = this.pop;
+    if (!pop) return;
+    let n = pop.note;
+    if (act === 'copy') {
+      const text = n ? n.text : pop.range.toString();
+      (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => this.toast('已复制'), () => this.toast('复制失败'));
+    } else if (act === 'del') {
+      if (n) this.#remove(n);
+    } else {
+      if (n && color) n.color = color;
+      if (!n) n = this.#create(color || 'yellow');
+      if (!n) { this.#hidePop(); return; }
+      this.#saveNotes();
+      if (act === 'note') {
+        this.editing = n;
+        $('note-quote').textContent = n.text;
+        $('note-text').value = n.note || '';
+        this.#panel('note');
+        setTimeout(() => $('note-text').focus(), 260);
+      }
+    }
+    this.doc.getSelection().removeAllRanges();
+    this.#hidePop();
+  }
+
+  #remove(n) {
+    const i = this.notes.indexOf(n);
+    if (i >= 0) this.notes.splice(i, 1);
+    this.#saveNotes();
+  }
+
+  #saveNotes() {
+    this.#paint();
+    this.#renderNotes();
+    clearTimeout(this.saveTimer);
+    this.dirty = false;
+    putBook(this.record).catch(() => this.toast('笔记保存失败'));
+  }
+
+  #sorted() {
+    return [...this.notes].sort((a, b) => a.spine - b.spine || a.start - b.start);
+  }
+
+  #chapterName(spine) {
+    let cur = null;
+    for (const t of this.epub.toc) { if (t.spine <= spine) cur = t; else break; }
+    return cur ? cur.label : `第 ${spine + 1} 节`;
+  }
+
+  #renderNotes() {
+    const list = this.#sorted();
+    $('tab-notes').textContent = list.length ? `笔记 ${list.length}` : '笔记';
+    $('notes-empty').hidden = list.length > 0;
+    $('notes-export').disabled = $('notes-share').disabled = !list.length;
+    $('notes-list').replaceChildren(...list.map(n => {
+      const el = document.createElement('div');
+      el.className = 'note-item';
+      el.dataset.id = n.id;
+      el.style.setProperty('--c', HL_SOLID[n.color] || HL_SOLID.yellow);
+      const q = document.createElement('q');
+      q.textContent = n.text;
+      el.append(q);
+      if (n.note) { const p = document.createElement('p'); p.textContent = n.note; el.append(p); }
+      const meta = document.createElement('small');
+      meta.textContent = `${this.#chapterName(n.spine)} · ${new Date(n.at).toLocaleDateString('zh-CN')}`;
+      const x = document.createElement('button');
+      x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', '删除');
+      el.append(meta, x);
+      return el;
+    }));
+  }
+
+  #tab(name) {
+    $('tab-toc').classList.toggle('on', name === 'toc');
+    $('tab-notes').classList.toggle('on', name === 'notes');
+    $('toc-list').hidden = name !== 'toc';
+    $('notes-pane').hidden = name !== 'notes';
+  }
+
+  gotoNote(n) {
+    if (n.spine !== this.index) return this.load(n.spine, { offset: n.start });
+    this.page = this.#pageOf(this.#rangeAt(n.start, n.start + 1).getClientRects()[0]);
+    this.#move(false);
+    this.#status();
+  }
+
+  markdown() {
+    const out = [`# ${this.record.title}`, ''];
+    if (this.record.author) out.push(this.record.author, '');
+    let chapter = null;
+    for (const n of this.#sorted()) {
+      const name = this.#chapterName(n.spine);
+      if (name !== chapter) { out.push(`## ${name}`, ''); chapter = name; }
+      out.push('> ' + n.text, '');
+      if (n.note) out.push(n.note, '');
+    }
+    return out.join('\n');
+  }
+
+  async #export(share) {
+    const md = this.markdown();
+    const name = `${this.record.title}-笔记.md`.replace(/[\\/:*?"<>|]/g, '_');
+    if (share) {
+      try { await navigator.share({ title: this.record.title + ' 笔记', text: md }); } catch {}
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    this.toast('已保存：' + name);
   }
 
   // ---------- 状态与进度 ----------
@@ -289,6 +524,8 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
   #panel(name) {
     $('toc').classList.toggle('open', name === 'toc');
     $('settings').classList.toggle('open', name === 'settings');
+    $('note-sheet').classList.toggle('open', name === 'note');
+    if (name !== 'note') $('note-text').blur();
     $('scrim').hidden = !name;
     if (name === 'toc') $('toc-list').querySelector('.cur')?.scrollIntoView({ block: 'center' });
   }
@@ -342,7 +579,28 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
     step('lh-dec', 'lineHeight', -0.05, 1.2, 2.6); step('lh-inc', 'lineHeight', 0.05, 1.2, 2.6);
     $('anim').addEventListener('change', e => this.#set('anim', e.target.checked));
 
-    $('btn-toc').addEventListener('click', () => this.#panel('toc'));
+    $('btn-toc').addEventListener('click', () => { this.#tab('toc'); this.#panel('toc'); });
+    $('btn-notes').addEventListener('click', () => { this.#tab('notes'); this.#panel('toc'); });
+    $('tab-toc').addEventListener('click', () => this.#tab('toc'));
+    $('tab-notes').addEventListener('click', () => this.#tab('notes'));
+    $('notes-list').addEventListener('click', e => {
+      const item = e.target.closest('.note-item');
+      const n = item && this.notes.find(x => x.id === item.dataset.id);
+      if (!n) return;
+      if (e.target.closest('.x')) { if (confirm('删除这条笔记？')) this.#remove(n); }
+      else { this.setChrome(false); this.gotoNote(n); }
+    });
+    $('notes-export').addEventListener('click', () => this.#export(false));
+    if (navigator.share) { $('notes-share').hidden = false; $('notes-share').addEventListener('click', () => this.#export(true)); }
+    $('sel-pop').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b) this.#popAction(b.dataset.c, b.dataset.act);
+    });
+    $('note-cancel').addEventListener('click', () => this.#panel(null));
+    $('note-save').addEventListener('click', () => {
+      if (this.editing) { this.editing.note = $('note-text').value.trim(); this.#saveNotes(); }
+      this.#panel(null);
+    });
     $('btn-set').addEventListener('click', () => this.#panel('settings'));
     $('scrim').addEventListener('click', () => this.#panel(null));
     $('btn-back').addEventListener('click', () => history.back());
@@ -417,12 +675,23 @@ ${font ? `body,body *:not(pre):not(code):not(kbd):not(samp){font-family:${font}!
         }
         return;
       }
+      if (!$('sel-pop').hidden) { this.#hidePop(); d.getSelection().removeAllRanges(); return; }
       if (!d.getSelection().isCollapsed) return;
       if ($('reader').classList.contains('chrome')) return this.setChrome(false);
+      const hit = this.#noteAt(e.clientX, e.clientY);
+      if (hit) {
+        this.pop = { note: hit };
+        return this.#showPop(this.#rangeAt(hit.start, hit.end).getBoundingClientRect());
+      }
       const x = e.clientX / this.dim.W;
       if (x < 0.3) this.prev();
       else if (x > 0.7) this.next();
       else this.setChrome(true);
+    });
+    let selTimer;
+    d.addEventListener('selectionchange', () => {
+      clearTimeout(selTimer);
+      selTimer = setTimeout(() => this.#onSelect(), 220);
     });
     d.addEventListener('keydown', e => this.#key(e));
     d.addEventListener('wheel', e => {

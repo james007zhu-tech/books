@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="sepia">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content">
 <meta name="theme-color" content="#f5eedc">
 <meta name="mobile-web-app-capable" content="yes">
 <title>折页阅读</title>
@@ -61,6 +61,7 @@
     <button id="btn-back" class="icon" aria-label="返回书架">‹ 书架</button>
     <div id="r-title"></div>
     <button id="btn-toc" class="icon">目录</button>
+    <button id="btn-notes" class="icon">笔记</button>
     <button id="btn-set" class="icon">Aa</button>
   </div>
   <div class="bar bottom">
@@ -73,7 +74,16 @@
   <div id="scrim" hidden></div>
   <aside id="toc">
     <div class="toc-head"><b id="toc-book"></b><span id="toc-author"></span></div>
+    <div class="tabs"><button id="tab-toc" class="on">目录</button><button id="tab-notes">笔记</button></div>
     <div id="toc-list"></div>
+    <div id="notes-pane" hidden>
+      <div class="notes-tools">
+        <button id="notes-export" class="btn">保存为 Markdown</button>
+        <button id="notes-share" class="btn" hidden>分享</button>
+      </div>
+      <div id="notes-list"></div>
+      <div id="notes-empty" class="hint">长按选中文字，<br>就可以划线或写笔记</div>
+    </div>
   </aside>
   <section id="settings">
     <div class="set-row"><label>字号</label>
@@ -89,6 +99,18 @@
       <button data-v="auto">自动</button><button data-v="single">单页</button><button data-v="double">双页</button></div></div>
     <div class="set-row"><label for="anim">翻页动画</label><input id="anim" type="checkbox" class="switch"></div>
     <p class="set-note">“自动”：折叠时单页，展开后左右双页，折痕正好落在两页之间。</p>
+  </section>
+  <div id="sel-pop" hidden>
+    <span class="dots">
+      <button data-c="yellow" aria-label="黄色划线"></button><button data-c="green" aria-label="绿色划线"></button>
+      <button data-c="blue" aria-label="蓝色划线"></button><button data-c="pink" aria-label="粉色划线"></button>
+    </span>
+    <button data-act="note">笔记</button><button data-act="copy">复制</button><button data-act="del">删除</button>
+  </div>
+  <section id="note-sheet">
+    <blockquote id="note-quote"></blockquote>
+    <textarea id="note-text" rows="4" placeholder="写下你的想法…"></textarea>
+    <div class="row end"><button id="note-cancel" class="btn">取消</button><button id="note-save" class="btn primary">保存</button></div>
   </section>
 </div>
 
